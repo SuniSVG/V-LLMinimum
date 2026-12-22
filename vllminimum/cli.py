@@ -10,7 +10,13 @@ import argparse
 import json
 import sys
 
-from .profiles import compress_for_profile, get_profile, list_profiles
+from .profiles import (
+    compress_for_profile,
+    get_profile,
+    list_categories,
+    list_occupations,
+    list_profiles,
+)
 from .vietnamese import SUPPORTED_LANGUAGES, normalize_text, remove_fillers
 
 
@@ -23,8 +29,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "input", nargs="?", default="-",
         help="File văn bản cần nén. Dùng '-' hoặc bỏ trống để đọc từ stdin.",
     )
-    parser.add_argument("--profile", help="Khoá hồ sơ ngành nghề, ví dụ y_khoa (xem --list-profiles)")
-    parser.add_argument("--list-profiles", action="store_true", help="Liệt kê các hồ sơ và thoát")
+    parser.add_argument("--profile", help="Khoá hồ sơ, ví dụ y_khoa hoặc physicians-and-surgeons (xem --list-profiles, --list-occupations)")
+    parser.add_argument("--list-profiles", action="store_true", help="Liệt kê 12 hồ sơ viết tay và thoát")
+    parser.add_argument("--list-occupations", action="store_true", help="Liệt kê 342 nghề trong danh mục BLS và thoát")
+    parser.add_argument("--list-categories", action="store_true", help="Liệt kê các nhóm nghề và thoát")
+    parser.add_argument("--category", default=None, help="Lọc danh mục theo nhóm, ví dụ 'Y tế' hoặc 'healthcare'")
+    parser.add_argument("--search", default=None, help="Tìm nghề theo từ khoá trong tên hoặc mô tả")
     parser.add_argument("--question", default=None, help="Câu hỏi đi kèm ngữ cảnh (tuỳ chọn)")
     parser.add_argument("--lang", choices=SUPPORTED_LANGUAGES, default="vi", help="Ngôn ngữ văn bản (mặc định: vi)")
     parser.add_argument("--rate", type=float, default=None, help="Tỷ lệ nén, ví dụ 0.5. Mặc định theo hồ sơ.")
@@ -50,6 +60,17 @@ def main(argv=None) -> int:
     if args.list_profiles:
         for profile in list_profiles():
             print(f"{profile.key}\t{profile.name}\t{profile.description}")
+        return 0
+
+    if args.list_categories:
+        for key, name in list_categories():
+            print(f"{key}\t{name}")
+        return 0
+
+    if args.list_occupations:
+        for occ in list_occupations(category=args.category, query=args.search):
+            exposure = "-" if occ.ai_exposure is None else str(occ.ai_exposure)
+            print(f"{occ.key}\t{occ.name}\t[{occ.category}]\tAI={exposure}")
         return 0
 
     profile = None

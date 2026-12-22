@@ -8,6 +8,8 @@ from vllminimum.profiles import (
     build_messages,
     compress_for_profile,
     get_profile,
+    list_categories,
+    list_occupations,
     list_profiles,
 )
 
@@ -46,7 +48,7 @@ class ProfileTester(unittest.TestCase):
     def test_unknown_profile_lists_valid_keys(self):
         with self.assertRaises(KeyError) as ctx:
             get_profile("khong_co")
-        self.assertIn("y_khoa", str(ctx.exception))
+        self.assertIn("--list-profiles", str(ctx.exception))
 
     def test_build_messages_keeps_system_prompt_separate(self):
         p = get_profile("phan_mem")
@@ -69,6 +71,44 @@ class ProfileTester(unittest.TestCase):
 
     def test_profiles_registry_matches_list(self):
         self.assertEqual(set(PROFILES), {p.key for p in list_profiles()})
+
+
+class CatalogTester(unittest.TestCase):
+
+    def test_catalog_has_342_occupations(self):
+        self.assertEqual(len(list_occupations()), 342)
+
+    def test_catalog_profile_has_prompt_and_metadata(self):
+        p = get_profile("physicians-and-surgeons")
+        self.assertEqual(p.source, "catalog")
+        self.assertIn("Physicians and surgeons", p.system_prompt)
+        self.assertIn("Trả lời bằng tiếng Việt", p.system_prompt)
+        self.assertIsNotNone(p.ai_exposure)
+        self.assertTrue(0 <= p.ai_exposure <= 10)
+
+    def test_curated_profiles_still_marked_curated(self):
+        self.assertEqual(get_profile("y_khoa").source, "curated")
+
+    def test_filter_by_vietnamese_and_english_category(self):
+        vi = list_occupations(category="Y tế")
+        en = list_occupations(category="healthcare")
+        self.assertEqual(len(vi), len(en))
+        self.assertGreater(len(vi), 0)
+        self.assertTrue(all(p.category == "healthcare" for p in vi))
+
+    def test_search_matches_name_or_description(self):
+        hits = list_occupations(query="teacher")
+        self.assertTrue(any("teacher" in p.name.lower() for p in hits))
+
+    def test_every_category_has_vietnamese_name(self):
+        for key, name in list_categories():
+            with self.subTest(category=key):
+                self.assertNotEqual(key, name)
+
+    def test_unknown_key_mentions_catalog(self):
+        with self.assertRaises(KeyError) as ctx:
+            get_profile("khong-co-nghe-nay")
+        self.assertIn("--list-occupations", str(ctx.exception))
 
 
 if __name__ == "__main__":

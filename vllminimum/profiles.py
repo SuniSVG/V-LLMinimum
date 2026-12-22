@@ -5,6 +5,8 @@
 # tỷ lệ nén mặc định và các token cấu trúc cần giữ lại khi nén.
 # Module thuần Python, không cần torch.
 
+import json
+import os
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -17,6 +19,9 @@ class Profile:
     system_prompt: str
     rate: float = 0.5
     force_tokens: Tuple[str, ...] = field(default=("\n", "?", ":"))
+    category: str = ""
+    source: str = "curated"  # "curated" (viết tay) hoặc "catalog" (từ danh mục BLS)
+    ai_exposure: Optional[int] = None  # điểm ước lượng 0-10, chỉ có với hồ sơ từ danh mục
 
 
 _PROFILE_LIST: List[Profile] = [
@@ -176,19 +181,107 @@ _PROFILE_LIST: List[Profile] = [
 PROFILES: Dict[str, Profile] = {p.key: p for p in _PROFILE_LIST}
 
 
+CATEGORY_VI = {
+    "architecture-and-engineering": "Kiến trúc và kỹ thuật",
+    "arts-and-design": "Nghệ thuật và thiết kế",
+    "building-and-grounds-cleaning": "Vệ sinh toà nhà",
+    "business-and-financial": "Kinh doanh và tài chính",
+    "community-and-social-service": "Dịch vụ cộng đồng và xã hội",
+    "computer-and-information-technology": "Công nghệ thông tin",
+    "construction-and-extraction": "Xây dựng và khai thác",
+    "education-training-and-library": "Giáo dục, đào tạo và thư viện",
+    "entertainment-and-sports": "Giải trí và thể thao",
+    "farming-fishing-and-forestry": "Nông, ngư, lâm nghiệp",
+    "food-preparation-and-serving": "Chế biến và phục vụ ăn uống",
+    "healthcare": "Y tế",
+    "installation-maintenance-and-repair": "Lắp đặt, bảo trì và sửa chữa",
+    "legal": "Pháp lý",
+    "life-physical-and-social-science": "Khoa học tự nhiên và xã hội",
+    "management": "Quản lý",
+    "math": "Toán học và thống kê",
+    "media-and-communication": "Truyền thông",
+    "military": "Quân sự",
+    "office-and-administrative-support": "Văn phòng và hành chính",
+    "personal-care-and-service": "Dịch vụ chăm sóc cá nhân",
+    "production": "Sản xuất",
+    "protective-service": "Bảo vệ và an toàn",
+    "sales": "Bán hàng",
+    "transportation-and-material-moving": "Vận tải và vận chuyển",
+}
+
+_CATALOG_PATH = os.path.join(os.path.dirname(__file__), "data", "occupations.json")
+_catalog_cache: Optional[List[Profile]] = None
+
+
+def _catalog_profiles() -> List[Profile]:
+    """Tải danh mục nghề một lần, khi cần. Mỗi nghề thành một Profile có system prompt theo mẫu."""
+    global _catalog_cache
+    if _catalog_cache is None:
+        with open(_CATALOG_PATH, "r", encoding="utf-8") as f:
+            entries = json.load(f)
+        _catalog_cache = [_occupation_to_profile(e) for e in entries]
+    return _catalog_cache
+
+
+def _occupation_to_profile(entry: dict) -> Profile:
+    category_vi = CATEGORY_VI.get(entry["category"], entry["category"])
+    description = entry.get("description") or "Không có mô tả."
+    system_prompt = (
+        f"Bạn là trợ lý hỗ trợ người làm nghề {entry['title']} (nhóm: {category_vi}). "
+        f"Mô tả nghề theo Cục Thống kê Lao động Hoa Kỳ (BLS): {description} "
+        "Trả lời bằng tiếng Việt, dùng thuật ngữ chuyên ngành đúng với nghề, "
+        "giữ nguyên tên riêng và số liệu trong văn bản. Nếu thông tin không có trong "
+        "ngữ cảnh, nói rõ là không đủ dữ liệu thay vì suy đoán."
+    )
+    return Profile(
+        key=entry["slug"],
+        name=entry["title"],
+        description=f"{category_vi} — {description}",
+        system_prompt=system_prompt,
+        rate=0.5,
+        category=entry["category"],
+        source="catalog",
+        ai_exposure=entry.get("ai_exposure"),
+    )
+
+
 def get_profile(key: str) -> Profile:
-    """Lấy hồ sơ theo khoá, ví dụ 'y_khoa'. Báo lỗi kèm danh sách khoá hợp lệ."""
-    try:
+    """Lấy hồ sơ theo khoá: hồ sơ viết tay (ví dụ 'y_khoa') hoặc slug nghề (ví dụ 'physicians-and-surgeons')."""
+    if key in PROFILES:
         return PROFILES[key]
-    except KeyError:
-        raise KeyError(
-            f"Không có hồ sơ {key!r}. Các hồ sơ hợp lệ: {', '.join(PROFILES)}."
-        ) from None
+    for profile in _catalog_profiles():
+        if profile.key == key:
+            return profile
+    raise KeyError(
+        f"Không có hồ sơ {key!r}. Dùng --list-profiles để xem hồ sơ viết tay, "
+        "hoặc --list-occupations để xem 342 nghề trong danh mục."
+    )
 
 
 def list_profiles() -> List[Profile]:
-    """Danh sách hồ sơ theo thứ tự khai báo."""
+    """Các hồ sơ viết tay, theo thứ tự khai báo."""
     return list(_PROFILE_LIST)
+
+
+def list_occupations(category: Optional[str] = None, query: Optional[str] = None) -> List[Profile]:
+    """
+    Danh mục nghề từ BLS. Lọc theo nhóm (khoá tiếng Anh như 'healthcare' hoặc tên tiếng Việt)
+    và/hoặc từ khoá tìm trong tên và mô tả (không phân biệt hoa thường).
+    """
+    results = _catalog_profiles()
+    if category:
+        wanted = category.strip().lower()
+        matched_keys = {k for k, v in CATEGORY_VI.items() if v.lower() == wanted}
+        results = [p for p in results if p.category == wanted or p.category in matched_keys]
+    if query:
+        q = query.strip().lower()
+        results = [p for p in results if q in p.name.lower() or q in p.description.lower()]
+    return results
+
+
+def list_categories() -> List[Tuple[str, str]]:
+    """Các nhóm nghề có trong danh mục: (khoá, tên tiếng Việt)."""
+    return sorted(CATEGORY_VI.items(), key=lambda kv: kv[1])
 
 
 def build_messages(

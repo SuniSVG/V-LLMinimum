@@ -65,6 +65,7 @@ setup(
     },
     install_requires=INSTALL_REQUIRES,
     include_package_data=True,
+    package_data={"vllminimum": ["data/*.json"]},
     python_requires=">=3.8.0",
     entry_points={"console_scripts": ["v-llminimum=vllminimum.cli:main"]},
     zip_safe=False,
